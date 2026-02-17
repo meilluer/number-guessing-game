@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Number Guessing Pro</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #0f172a; color: #f8fafc; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .card { background-color: #1e293b; border: none; color: #f8fafc; }
+        .btn-primary { background-color: #3b82f6; border: none; }
+        .btn-primary:hover { background-color: #2563eb; }
+        .nav-link { color: #94a3b8; cursor: pointer; }
+        .nav-link.active { color: #3b82f6 !important; font-weight: bold; }
+        .hidden { display: none; }
+        .qr-code { background: white; padding: 10px; border-radius: 5px; }
+        .account-badge { font-size: 0.8rem; margin-right: 5px; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-4">
+    <div class="container">
+        <a class="navbar-brand" href="#">Guessing Pro</a>
+        <div id="authNav" class="ms-auto d-flex align-items-center">
+            <!-- Account switching will be injected here -->
+        </div>
+    </div>
+</nav>
+
+<div class="container">
+    <div id="authSection" class="row justify-content-center">
+        <div class="col-md-5">
+            <div class="card p-4">
+                <ul class="nav nav-pills mb-3 justify-content-center" id="authTabs">
+                    <li class="nav-item"><a class="nav-link active" onclick="showAuthTab('login')">Login</a></li>
+                    <li class="nav-item"><a class="nav-link" onclick="showAuthTab('register')">Register</a></li>
+                </ul>
+                
+                <div id="loginForm">
+                    <input type="text" id="loginUser" class="form-control mb-2" placeholder="Username">
+                    <input type="password" id="loginPass" class="form-control mb-3" placeholder="Password">
+                    <button class="btn btn-primary w-100" onclick="handleLogin()">Login</button>
+                </div>
+
+                <div id="registerForm" class="hidden">
+                    <input type="text" id="regUser" class="form-control mb-2" placeholder="Username">
+                    <input type="password" id="regPass" class="form-control mb-3" placeholder="Password">
+                    <button class="btn btn-success w-100" onclick="handleRegister()">Register</button>
+                </div>
+
+                <div id="tfaVerifyForm" class="hidden">
+                    <h5 class="text-center">2FA Verification</h5>
+                    <p class="text-center small text-muted">Enter code from your app</p>
+                    <input type="text" id="tfaToken" class="form-control mb-3" placeholder="6-digit code">
+                    <button class="btn btn-warning w-100" onclick="handle2FALogin()">Verify & Login</button>
+                </div>
+                <div id="authMsg" class="mt-2 text-danger text-center small"></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="gameSection" class="hidden text-center">
+        <div class="row">
+            <div class="col-md-8">
+                <div class="card p-4 mb-4">
+                    <h3>Play Game</h3>
+                    <div class="d-flex justify-content-center gap-2 mb-3">
+                        <select id="difficulty" class="form-select w-auto" onchange="startGame()">
+                            <option value="easy">Easy (1-10)</option>
+                            <option value="medium">Medium (1-50)</option>
+                            <option value="hard">Hard (1-100)</option>
+                        </select>
+                        <button class="btn btn-outline-secondary" onclick="startGame()">Reset</button>
+                    </div>
+                    <div id="gameUI">
+                        <h1 id="rangeDisplay">1-10</h1>
+                        <input type="number" id="guessInput" class="form-control w-50 mx-auto mb-3 text-center fs-3" placeholder="?">
+                        <button class="btn btn-lg btn-primary px-5" onclick="checkGuess()">Guess</button>
+                        <p id="gameMessage" class="mt-3 fs-5"></p>
+                        <p id="gameHistory" class="text-muted"></p>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="col-md-4">
+                <div class="card p-4 mb-4">
+                    <h5>Leaderboard</h5>
+                    <select id="lbDifficulty" class="form-select mb-2" onchange="loadLeaderboard()">
+                        <option value="easy">Easy</option>
+                        <option value="medium">Medium</option>
+                        <option value="hard">Hard</option>
+                    </select>
+                    <table class="table table-dark table-sm small">
+                        <thead><tr><th>User</th><th>Tries</th></tr></thead>
+                        <tbody id="lbBody"></tbody>
+                    </table>
+                </div>
+
+                <div class="card p-4">
+                    <h5>Security</h5>
+                    <div id="tfaSetupArea">
+                        <button class="btn btn-sm btn-outline-warning w-100" onclick="setup2FA()">Enable 2FA</button>
+                    </div>
+                    <div id="tfaQR" class="hidden mt-3">
+                        <img id="qrImg" class="qr-code mb-2" alt="QR Code">
+                        <p class="small">Scan with Google Authenticator</p>
+                        <input type="text" id="setupTfaCode" class="form-control mb-2" placeholder="Code">
+                        <button class="btn btn-sm btn-success w-100" onclick="verify2FASetup()">Verify</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const API = 'http://localhost:3001/api';
+    let accounts = JSON.parse(localStorage.getItem('gameAccounts') || '[]');
+    let currentAccount = null; // {token, username, id}
+
+    // Game variables
+    let randomNumber, max, tries, maxTries, guesses;
+
+    function init() {
+        renderAccounts();
+        if (accounts.length > 0) {
+            switchAccount(accounts[0].id);
+        } else {
+            showSection('auth');
+        }
+        loadLeaderboard();
+    }
+
+    function showSection(name) {
+        document.getElementById('authSection').classList.toggle('hidden', name !== 'auth');
+        document.getElementById('gameSection').classList.toggle('hidden', name !== 'game');
+    }
+
+    function showAuthTab(tab) {
+        document.getElementById('loginForm').classList.toggle('hidden', tab !== 'login');
+        document.getElementById('registerForm').classList.toggle('hidden', tab !== 'register');
+        document.getElementById('tfaVerifyForm').classList.add('hidden');
+        document.querySelectorAll('#authTabs .nav-link').forEach(l => l.classList.remove('active'));
+        event.target.classList.add('active');
+    }
+
+    async function handleRegister() {
+        const username = document.getElementById('regUser').value;
+        const password = document.getElementById('regPass').value;
+        const res = await fetch(`${API}/register`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({username, password})
+        });
+        const data = await res.json();
+        if (data.error) alert(data.error);
+        else {
+            alert('Success! Please login.');
+            showAuthTab('login');
+        }
+    }
+
+    let pending2FAUser = null;
+    async function handleLogin() {
+        const username = document.getElementById('loginUser').value;
+        const password = document.getElementById('loginPass').value;
+        const res = await fetch(`${API}/login`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({username, password})
+        });
+        const data = await res.json();
+        if (data.error) {
+            document.getElementById('authMsg').innerText = data.error;
+            return;
+        }
+
+        if (data.require2FA) {
+            pending2FAUser = data.userId;
+            document.getElementById('loginForm').classList.add('hidden');
+            document.getElementById('registerForm').classList.add('hidden');
+            document.getElementById('tfaVerifyForm').classList.remove('hidden');
+        } else {
+            addAccount(data);
+        }
+    }
+
+    async function handle2FALogin() {
+        const token = document.getElementById('tfaToken').value;
+        const res = await fetch(`${API}/2fa/login`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({userId: pending2FAUser, token})
+        });
+        const data = await res.json();
+        if (data.error) alert(data.error);
+        else addAccount(data);
+    }
+
+    function addAccount(acc) {
+        // Remove if exists
+        accounts = accounts.filter(a => a.id !== acc.id);
+        accounts.push(acc);
+        localStorage.setItem('gameAccounts', JSON.stringify(accounts));
+        renderAccounts();
+        switchAccount(acc.id);
+    }
+
+    function switchAccount(id) {
+        currentAccount = accounts.find(a => a.id === id);
+        renderAccounts();
+        showSection('game');
+        startGame();
+    }
+
+    function logout() {
+        accounts = accounts.filter(a => a.id !== currentAccount.id);
+        localStorage.setItem('gameAccounts', JSON.stringify(accounts));
+        currentAccount = null;
+        renderAccounts();
+        if (accounts.length > 0) switchAccount(accounts[0].id);
+        else showSection('auth');
+    }
+
+    function renderAccounts() {
+        const container = document.getElementById('authNav');
+        container.innerHTML = '';
+        accounts.forEach(acc => {
+            const btn = document.createElement('span');
+            btn.className = `badge rounded-pill account-badge ${currentAccount && currentAccount.id === acc.id ? 'bg-primary' : 'bg-secondary'}`;
+            btn.innerText = acc.username;
+            btn.onclick = () => switchAccount(acc.id);
+            container.appendChild(btn);
+        });
+        if (currentAccount) {
+            const logoutBtn = document.createElement('button');
+            logoutBtn.className = 'btn btn-sm btn-outline-danger ms-2';
+            logoutBtn.innerText = 'Logout';
+            logoutBtn.onclick = logout;
+            container.appendChild(logoutBtn);
+        }
+    }
+
+    // --- GAME LOGIC ---
+
+    function startGame() {
+        const level = document.getElementById('difficulty').value;
+        if (level === 'easy') { max = 10; maxTries = 5; }
+        else if (level === 'medium') { max = 50; maxTries = 7; }
+        else { max = 100; maxTries = 10; }
+
+        randomNumber = Math.floor(Math.random() * max) + 1;
+        tries = 0;
+        guesses = [];
+
+        document.getElementById('rangeDisplay').innerText = `1 - ${max}`;
+        document.getElementById('gameMessage').innerHTML = `Attempts left: ${maxTries}`;
+        document.getElementById('gameHistory').innerText = '';
+        document.getElementById('guessInput').value = '';
+    }
+
+    async function checkGuess() {
+        const input = document.getElementById('guessInput');
+        const guess = Number(input.value);
+
+        if (!guess || guess < 1 || guess > max) {
+            alert('Enter valid number!');
+            return;
+        }
+
+        tries++;
+        guesses.push(guess);
+
+        if (guess === randomNumber) {
+            document.getElementById('gameMessage').innerHTML = `<span class="text-success">YOU WIN! It was ${randomNumber}</span>`;
+            await submitScore(tries);
+            return;
+        }
+
+        if (tries >= maxTries) {
+            document.getElementById('gameMessage').innerHTML = `<span class="text-danger">Game Over! It was ${randomNumber}</span>`;
+            return;
+        }
+
+        document.getElementById('gameMessage').innerHTML = guess > randomNumber ? 'Too High!' : 'Too Low!';
+        document.getElementById('gameMessage').innerHTML += ` (${maxTries - tries} left)`;
+        document.getElementById('gameHistory').innerText = `Guesses: ${guesses.join(', ')}`;
+        input.value = '';
+    }
+
+    async function submitScore(score) {
+        const difficulty = document.getElementById('difficulty').value;
+        await fetch(`${API}/score`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${currentAccount.token}`
+            },
+            body: JSON.stringify({score, difficulty})
+        });
+        loadLeaderboard();
+    }
+
+    async function loadLeaderboard() {
+        const diff = document.getElementById('lbDifficulty').value;
+        const res = await fetch(`${API}/leaderboard?difficulty=${diff}`);
+        const data = await res.json();
+        const body = document.getElementById('lbBody');
+        body.innerHTML = data.map(s => `<tr><td>${s.username}</td><td>${s.score}</td></tr>`).join('');
+    }
+
+    // --- 2FA SETUP ---
+
+    async function setup2FA() {
+        const res = await fetch(`${API}/2fa/setup`, {
+            method: 'POST',
+            headers: {'Authorization': `Bearer ${currentAccount.token}`}
+        });
+        const data = await res.json();
+        document.getElementById('qrImg').src = data.qrCode;
+        document.getElementById('tfaQR').classList.remove('hidden');
+    }
+
+    async function verify2FASetup() {
+        const token = document.getElementById('setupTfaCode').value;
+        const res = await fetch(`${API}/2fa/verify`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${currentAccount.token}`
+            },
+            body: JSON.stringify({token})
+        });
+        const data = await res.json();
+        if (data.success) {
+            alert('2FA Enabled!');
+            document.getElementById('tfaQR').classList.add('hidden');
+            document.getElementById('tfaSetupArea').innerHTML = '<span class="text-success">2FA Enabled</span>';
+        } else {
+            alert('Invalid code');
+        }
+    }
+
+    init();
+</script>
+
+</body>
+</html>
